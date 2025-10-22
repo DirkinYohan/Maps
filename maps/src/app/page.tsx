@@ -3,6 +3,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Activity, Clock, Flame, Footprints, Navigation, MapPin, Locate } from 'lucide-react';
 
+// Add Leaflet type declarations
+declare global {
+  interface Window {
+    L: any;
+  }
+}
+
 const RunningTrackerApp = () => {
   const [mapLoaded, setMapLoaded] = useState(false);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
@@ -18,43 +25,56 @@ const RunningTrackerApp = () => {
   const markersLayerRef = useRef<any>(null);
 
   useEffect(() => {
+    // Only run on client side
     if (typeof window === 'undefined') return;
 
+    // Check if Leaflet is already loaded
     if (window.L) {
       setMapLoaded(true);
       return;
     }
 
-    const link = document.createElement('link');
+    let link: HTMLLinkElement | null = document.createElement('link');
+    let script: HTMLScriptElement | null = document.createElement('script');
+
     link.rel = 'stylesheet';
     link.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css';
-    document.head.appendChild(link);
-
-    const script = document.createElement('script');
+    
     script.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
-    script.onload = () => {
-      const checkLeaflet = () => {
-        if (window.L) {
-          setMapLoaded(true);
-        } else {
-          setTimeout(checkLeaflet, 100);
-        }
-      };
-      checkLeaflet();
+    script.async = true;
+
+    const handleScriptLoad = () => {
+      if (window.L) {
+        setMapLoaded(true);
+      }
     };
+
+    script.onload = handleScriptLoad;
     script.onerror = () => {
-      console.error('Error al cargar Leaflet');
+      console.error('Error loading Leaflet');
+      setMapLoaded(false);
     };
+
+    document.head.appendChild(link);
     document.body.appendChild(script);
 
     return () => {
-      if (document.head.contains(link)) document.head.removeChild(link);
-      if (document.body.contains(script)) document.body.removeChild(script);
+      // Cleanup
+      if (link && document.head.contains(link)) {
+        document.head.removeChild(link);
+      }
+      if (script && document.body.contains(script)) {
+        document.body.removeChild(script);
+      }
+      link = null;
+      script = null;
+      
+      // Cleanup map
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.remove();
         } catch (error) {
-          console.log('Error limpiando mapa:', error);
+          console.log('Error cleaning map:', error);
         }
         mapInstanceRef.current = null;
       }
@@ -71,17 +91,17 @@ const RunningTrackerApp = () => {
   const initMap = () => {
     const L = window.L;
     if (!L) {
-      console.error('Leaflet no está disponible');
+      console.error('Leaflet not available');
       return;
     }
 
     const mapContainer = document.getElementById('leaflet-map-container');
     if (!mapContainer) {
-      console.error('Elemento del mapa no encontrado');
+      console.error('Map element not found');
       return;
     }
 
-    // Limpiar contenedor del mapa
+    // Clear map container
     mapContainer.innerHTML = '';
 
     try {
@@ -98,18 +118,18 @@ const RunningTrackerApp = () => {
         maxZoom: 19,
       }).addTo(map);
 
-      // Capas para marcadores y rutas
+      // Layers for markers and routes
       markersLayerRef.current = L.layerGroup().addTo(map);
       routeLayerRef.current = L.layerGroup().addTo(map);
 
-      // Obtener ubicación del usuario primero
+      // Get user location first
       getUserLocation();
 
-      // Event listener para clicks en el mapa
+      // Event listener for map clicks
       map.on('click', (e: any) => {
-        console.log('✅ Mapa clickeado en:', e.latlng);
+        console.log('✅ Map clicked at:', e.latlng);
         if (isSelectingDestination && userLocation) {
-          console.log('🎯 Creando ruta hacia:', e.latlng);
+          console.log('🎯 Creating route to:', e.latlng);
           const clickedLocation: [number, number] = [e.latlng.lat, e.latlng.lng];
           setDestination(clickedLocation);
           calculateRoute(clickedLocation);
@@ -117,109 +137,119 @@ const RunningTrackerApp = () => {
         }
       });
 
+      // Fix map sizing
       setTimeout(() => {
         map.invalidateSize();
       }, 100);
 
     } catch (error) {
-      console.error('Error inicializando el mapa:', error);
+      console.error('Error initializing map:', error);
       mapInitializedRef.current = false;
     }
   };
 
   const getUserLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const userLoc: [number, number] = [
-            position.coords.latitude,
-            position.coords.longitude
-          ];
-          console.log('📍 Ubicación del usuario:', userLoc);
-          setUserLocation(userLoc);
-
-          if (mapInstanceRef.current) {
-            mapInstanceRef.current.setView(userLoc, 15);
-            addUserMarker(userLoc);
-          }
-        },
-        (error) => {
-          console.error('Error obteniendo ubicación:', error);
-          const defaultLocation: [number, number] = [3.4516, -76.5320];
-          setUserLocation(defaultLocation);
-          if (mapInstanceRef.current) addUserMarker(defaultLocation);
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 60000
-        }
-      );
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      console.error('Geolocation not supported');
+      const defaultLocation: [number, number] = [3.4516, -76.5320];
+      setUserLocation(defaultLocation);
+      if (mapInstanceRef.current) addUserMarker(defaultLocation);
+      return;
     }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const userLoc: [number, number] = [
+          position.coords.latitude,
+          position.coords.longitude
+        ];
+        console.log('📍 User location:', userLoc);
+        setUserLocation(userLoc);
+
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.setView(userLoc, 15);
+          addUserMarker(userLoc);
+        }
+      },
+      (error) => {
+        console.error('Error getting location:', error);
+        const defaultLocation: [number, number] = [3.4516, -76.5320];
+        setUserLocation(defaultLocation);
+        if (mapInstanceRef.current) addUserMarker(defaultLocation);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 60000
+      }
+    );
   };
 
   const addUserMarker = (location: [number, number]) => {
     const L = window.L;
     if (!L || !markersLayerRef.current) return;
 
+    // Clear existing markers first
+    markersLayerRef.current.clearLayers();
+
     const userIcon = L.divIcon({
       className: 'custom-marker',
-      html: '<div class="bg-green-500 w-4 h-4 rounded-full border-3 border-white shadow-lg flex items-center justify-center"><Locate className="w-2 h-2 text-white" /></div>',
-      iconSize: [20, 20],
-      iconAnchor: [10, 10]
+      html: '<div class="bg-green-500 w-4 h-4 rounded-full border-2 border-white shadow-lg"></div>',
+      iconSize: [16, 16],
+      iconAnchor: [8, 8]
     });
 
     L.marker(location, { icon: userIcon })
       .addTo(markersLayerRef.current)
-      .bindPopup('Tu ubicación actual')
+      .bindPopup('Your current location')
       .openPopup();
   };
 
   const startDestinationSelection = () => {
     if (!userLocation) {
-      alert('Primero necesitamos tu ubicación. Asegúrate de permitir el acceso a la ubicación.');
+      alert('First we need your location. Please allow location access.');
       getUserLocation();
       return;
     }
-    console.log('🎯 Activando modo selección de destino');
+    console.log('🎯 Activating destination selection mode');
     setIsSelectingDestination(true);
-    setRouteInstructions(['🗺️ Haz click en el mapa para seleccionar tu destino']);
+    setRouteInstructions(['🗺️ Click on the map to select your destination']);
   };
 
   const calculateRoute = (destination: [number, number]) => {
     if (!userLocation) {
-      console.error('❌ No hay ubicación del usuario');
+      console.error('❌ No user location');
       return;
     }
 
     const L = window.L;
     if (!L) {
-      console.error('❌ Leaflet no disponible');
+      console.error('❌ Leaflet not available');
       return;
     }
 
-    console.log('🔄 Calculando ruta desde:', userLocation, 'hasta:', destination);
+    console.log('🔄 Calculating route from:', userLocation, 'to:', destination);
 
-    // Limpiar ruta anterior
+    // Clear previous route
     if (routeLayerRef.current) routeLayerRef.current.clearLayers();
     if (markersLayerRef.current) markersLayerRef.current.clearLayers();
 
-    // Agregar marcador de usuario
+    // Add user marker
     addUserMarker(userLocation);
 
-    // Agregar marcador de destino
+    // Add destination marker
     const destinationIcon = L.divIcon({
       className: 'custom-marker',
-      html: '<div class="bg-red-500 w-4 h-4 rounded-full border-3 border-white shadow-lg flex items-center justify-center"><MapPin className="w-2 h-2 text-white" /></div>',
-      iconSize: [20, 20],
-      iconAnchor: [10, 10]
+      html: '<div class="bg-red-500 w-4 h-4 rounded-full border-2 border-white shadow-lg"></div>',
+      iconSize: [16, 16],
+      iconAnchor: [8, 8]
     });
 
     L.marker(destination, { icon: destinationIcon })
       .addTo(markersLayerRef.current)
-      .bindPopup('Destino seleccionado');
+      .bindPopup('Selected destination');
 
-    // Crear ruta directa
+    // Create direct route
     const route = [userLocation, destination];
     const polyline = L.polyline(route, {
       color: '#F59E0B',
@@ -243,11 +273,11 @@ const RunningTrackerApp = () => {
       mapInstanceRef.current.fitBounds(polyline.getBounds(), { padding: [50, 50] });
     }
 
-    console.log('✅ Ruta creada exitosamente. Distancia:', routeDistance, 'km');
+    console.log('✅ Route created successfully. Distance:', routeDistance, 'km');
   };
 
   const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number) => {
-    const R = 6371;
+    const R = 6371; // Earth's radius in km
     const dLat = (lat2 - lat1) * Math.PI / 180;
     const dLng = (lng2 - lng1) * Math.PI / 180;
     const a =
@@ -260,18 +290,18 @@ const RunningTrackerApp = () => {
 
   const generateDetailedInstructions = (start: [number, number], end: [number, number], distance: number) => {
     const instructions = [
-      "📍 Comienza desde tu ubicación actual",
-      "🧭 Sigue la ruta marcada en amarillo",
-      `📏 Distancia total: ${distance.toFixed(2)} km`,
-      `⏱️ Tiempo estimado: ${Math.round(distance * 12)} minutos`,
-      `🔥 Calorías estimadas: ${Math.round(distance * 70)} cal`,
-      "🏁 Llegarás a tu destino marcado en rojo"
+      "📍 Start from your current location",
+      "🧭 Follow the yellow marked route",
+      `📏 Total distance: ${distance.toFixed(2)} km`,
+      `⏱️ Estimated time: ${Math.round(distance * 12)} minutes`,
+      `🔥 Estimated calories: ${Math.round(distance * 70)} cal`,
+      "🏁 You will arrive at your destination marked in red"
     ];
     setRouteInstructions(instructions);
   };
 
   const clearRoute = () => {
-    console.log('🗑️ Limpiando ruta');
+    console.log('🗑️ Clearing route');
     setDestination(null);
     setDistance(0);
     setTime(0);
@@ -287,7 +317,7 @@ const RunningTrackerApp = () => {
   };
 
   const refreshLocation = () => {
-    console.log('🔄 Actualizando ubicación');
+    console.log('🔄 Updating location');
     getUserLocation();
     if (destination) calculateRoute(destination);
   };
@@ -296,10 +326,10 @@ const RunningTrackerApp = () => {
     <div className="min-h-screen bg-gradient-to-br from-amber-100 via-amber-50 to-yellow-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         <div className="bg-white rounded-3xl shadow-2xl overflow-hidden">
-          {/* CONTENEDOR PRINCIPAL */}
+          {/* MAIN CONTAINER */}
           <div className="relative h-96 bg-gray-100">
             
-            {/* CONTENEDOR DEL MAPA - SIN BOTONES INTERFIRIENDO */}
+            {/* MAP CONTAINER */}
             <div 
               id="leaflet-map-container" 
               className="w-full h-full bg-slate-50"
@@ -309,22 +339,22 @@ const RunningTrackerApp = () => {
                 <div className="w-full h-full flex items-center justify-center">
                   <div className="text-gray-500 flex flex-col items-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-500 mb-2"></div>
-                    <span>Cargando mapa...</span>
+                    <span>Loading map...</span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* === BOTONES EN CAPA SEPARADA PERO QUE NO BLOQUEAN CLICKS === */}
+            {/* BUTTONS IN SEPARATE LAYER */}
             
-            {/* Botón de volver - pequeño y en esquina */}
+            {/* Back button */}
             <div className="absolute top-4 left-4 z-30" style={{ pointerEvents: 'auto' }}>
               <button className="bg-white rounded-full p-2 shadow-lg hover:shadow-xl transition-shadow duration-200">
                 <ArrowLeft className="w-4 h-4 text-gray-700" />
               </button>
             </div>
 
-            {/* Badge de distancia */}
+            {/* Distance badge */}
             {distance > 0 && (
               <div className="absolute bottom-4 left-4 z-30" style={{ pointerEvents: 'none' }}>
                 <div className="bg-amber-500 text-white px-4 py-2 rounded-full font-bold text-lg shadow-lg">
@@ -333,12 +363,12 @@ const RunningTrackerApp = () => {
               </div>
             )}
 
-            {/* CONTROLES PRINCIPALES - 3 BOTONES PEQUEÑOS */}
+            {/* MAIN CONTROLS */}
             <div className="absolute top-4 right-4 z-30 flex flex-col gap-1" style={{ pointerEvents: 'auto' }}>
               <button 
                 onClick={refreshLocation}
                 className="bg-green-500 text-white rounded-full p-2 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-green-600"
-                title="Actualizar mi ubicación"
+                title="Update my location"
               >
                 <Locate className="w-4 h-4" />
               </button>
@@ -349,35 +379,35 @@ const RunningTrackerApp = () => {
                     ? 'bg-yellow-500 text-white hover:bg-yellow-600 animate-pulse' 
                     : 'bg-blue-500 text-white hover:bg-blue-600'
                 }`}
-                title="Seleccionar destino"
+                title="Select destination"
               >
                 <MapPin className="w-4 h-4" />
               </button>
               <button 
                 onClick={clearRoute}
                 className="bg-red-500 text-white rounded-full p-2 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-red-600"
-                title="Limpiar ruta"
+                title="Clear route"
               >
                 <Navigation className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Indicador de selección - que no bloquee clicks */}
+            {/* Selection indicator */}
             {isSelectingDestination && (
               <div className="absolute top-16 right-4 z-30" style={{ pointerEvents: 'none' }}>
                 <div className="bg-yellow-500 text-white px-3 py-1 rounded-full text-xs font-semibold shadow-lg animate-pulse max-w-48">
-                  🗺️ HAZ CLICK EN EL MAPA
+                  🗺️ CLICK ON THE MAP
                 </div>
               </div>
             )}
 
-            {/* Instrucciones de ruta - que no bloquee clicks */}
+            {/* Route instructions */}
             {routeInstructions.length > 0 && (
               <div className="absolute bottom-16 left-4 right-4 z-30" style={{ pointerEvents: 'none' }}>
                 <div className="bg-white rounded-2xl p-3 shadow-lg max-h-28 overflow-y-auto">
                   <h4 className="text-xs font-semibold text-gray-800 mb-1 flex items-center gap-1">
                     <Navigation className="w-3 h-3 text-blue-500" />
-                    Instrucciones:
+                    Instructions:
                   </h4>
                   <div className="text-xs text-gray-600 space-y-0.5">
                     {routeInstructions.map((instruction, index) => (
@@ -392,12 +422,12 @@ const RunningTrackerApp = () => {
             )}
           </div>
 
-          {/* Indicadores de estado */}
+          {/* Status indicators */}
           {!userLocation && (
             <div className="bg-blue-50 border-b border-blue-200 px-6 py-3">
               <p className="text-blue-700 text-sm text-center flex items-center justify-center gap-2">
                 <Locate className="w-4 h-4" />
-                Detectando tu ubicación...
+                Detecting your location...
               </p>
             </div>
           )}
@@ -406,7 +436,7 @@ const RunningTrackerApp = () => {
             <div className="bg-green-50 border-b border-green-200 px-6 py-3">
               <p className="text-green-700 text-sm text-center flex items-center justify-center gap-2">
                 <MapPin className="w-4 h-4" />
-                Presiona el botón azul para seleccionar destino
+                Press the blue button to select destination
               </p>
             </div>
           )}
@@ -415,12 +445,12 @@ const RunningTrackerApp = () => {
             <div className="bg-yellow-50 border-b border-yellow-200 px-6 py-3">
               <p className="text-yellow-700 text-sm text-center flex items-center justify-center gap-2">
                 <MapPin className="w-4 h-4" />
-                <span className="font-bold">MODO SELECCIÓN ACTIVO:</span> Haz click en el mapa para elegir tu destino
+                <span className="font-bold">SELECTION MODE ACTIVE:</span> Click on the map to choose your destination
               </p>
             </div>
           )}
 
-          {/* Sección de progreso */}
+          {/* Progress section */}
           <div className="bg-gray-900 px-6 py-5 flex items-center gap-4">
             <div className="bg-gray-800 p-3 rounded-2xl">
               <Footprints className="w-8 h-8 text-white" strokeWidth={2.5} />
@@ -437,7 +467,7 @@ const RunningTrackerApp = () => {
             </div>
           </div>
 
-          {/* Estadísticas */}
+          {/* Statistics */}
           <div className="p-6 pb-8">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Today</h2>
             <div className="grid grid-cols-3 gap-4">
